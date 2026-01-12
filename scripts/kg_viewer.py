@@ -2803,6 +2803,378 @@ async def newsletter(
     return render(content, active='newsletter', title_suffix='Newsletter')
 
 
+# ===== JSON API ENDPOINTS =====
+# These endpoints return JSON for the React frontend
+
+from fastapi import APIRouter
+from fastapi.middleware.cors import CORSMiddleware
+
+# Add CORS for React frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:3000", "https://recruiter-intel.onrender.com"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+api_router = APIRouter(prefix="/api", tags=["api"])
+
+
+def _entity_to_dict(entity) -> dict:
+    """Convert entity object to JSON-serializable dict."""
+    return {
+        "id": entity.id,
+        "name": entity.name,
+        "normalized_name": getattr(entity, 'normalized_name', entity.name.lower()),
+        "entity_type": entity.entity_type,
+        "attributes": getattr(entity, 'attributes', {}),
+        "mention_count": getattr(entity, 'mention_count', 1),
+        "first_seen": str(entity.first_seen) if getattr(entity, 'first_seen', None) else None,
+        "last_seen": str(entity.last_seen) if getattr(entity, 'last_seen', None) else None,
+    }
+
+
+def _relationship_to_dict(rel) -> dict:
+    """Convert relationship object to JSON-serializable dict."""
+    return {
+        "id": rel.id,
+        "subject": {
+            "id": rel.subject.id,
+            "name": rel.subject.name,
+            "entity_type": rel.subject.entity_type,
+        },
+        "predicate": rel.predicate,
+        "object": {
+            "id": rel.object.id,
+            "name": rel.object.name,
+            "entity_type": rel.object.entity_type,
+        },
+        "confidence": rel.confidence,
+        "event_date": str(rel.event_date) if rel.event_date else None,
+        "source_url": getattr(rel, 'source_url', None),
+        "context": getattr(rel, 'context', ''),
+        "metadata": getattr(rel, 'metadata', {}),
+    }
+
+
+@api_router.get("/health")
+async def api_health():
+    """JSON health check for React frontend."""
+    try:
+        storage = get_storage()
+        stats = storage.get_stats()
+        return {
+            "status": "healthy",
+            "timestamp": datetime.utcnow().isoformat(),
+            "database": "connected",
+            "articles": stats.get("total_articles", 0),
+        }
+    except Exception as e:
+        return {"status": "unhealthy", "error": str(e)}
+
+
+@api_router.get("/stats")
+async def api_stats():
+    """Dashboard statistics."""
+    kg = get_kg()
+    storage = get_storage()
+
+    stats = get_cached("kg_stats", kg.get_stats)
+    db_stats = get_cached("db_stats", storage.get_stats)
+    enr_stats = get_cached("enr_stats", lambda: get_enrichment_stats(kg))
+
+    return {
+        "entities": {
+            "total": stats.get('total_entities', 0),
+            "by_type": stats.get('entities_by_type', {}),
+        },
+        "relationships": {
+            "total": stats.get('total_relationships', 0),
+            "by_type": stats.get('relationships_by_type', {}),
+        },
+        "articles": {
+            "total": db_stats.get('total_articles', 0),
+            "high_signal": db_stats.get('high_signal_articles', 0),
+        },
+        "enrichment": {
+            "coverage": enr_stats.get('coverage', 0),
+            "enriched": enr_stats.get('enriched', 0),
+            "total": enr_stats.get('total', 0),
+        },
+    }
+
+
+@api_router.get("/relationships")
+async def api_relationships(
+    predicate: Optional[str] = None,
+    subject: Optional[str] = None,
+    obj: Optional[str] = None,
+    limit: int = Query(50, le=500),
+    offset: int = Query(0),
+    days: int = Query(90),
+):
+    """Get filtered relationships."""
+    kg = get_kg()
+    since = date.today() - timedelta(days=days)
+
+    # Build cache key
+    cache_key = f"api_rels_{predicate}_{subject}_{obj}_{limit}_{days}"
+
+    def fetch():
+        rels = kg.query(
+            subject=subject,
+            predicate=predicate,
+            obj=obj,
+            since_date=since,
+            limit=limit + offset
+        )
+        return rels
+
+    all_rels = get_cached(cache_key, fetch, ttl=300)
+
+    # Apply offset
+    rels = all_rels[offset:offset + limit]
+
+    return {
+        "data": [_relationship_to_dict(r) for r in rels],
+        "pagination": {
+            "total": len(all_rels),
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < len(all_rels),
+        },
+    }
+
+
+@api_router.get("/companies")
+async def api_companies(
+    limit: int = Query(50, le=200),
+    offset: int = Query(0),
+):
+    """Get scored companies (uses cached computation)."""
+    kg = get_kg()
+
+    data = get_cached("companies_data", lambda: _compute_scored_companies(kg), ttl=600)
+    scored = data['scored']
+
+    # Apply pagination
+    paginated = scored[offset:offset + limit]
+
+    return {
+        "data": [
+            {
+                "id": item['company'].id,
+                "name": item['company'].name,
+                "score": item['score'],
+                "signals": item['signals'],
+                "source_type": item['source_type'],
+            }
+            for item in paginated
+        ],
+        "pagination": {
+            "total": len(scored),
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < len(scored),
+        },
+        "metadata": {
+            "total_companies": data['total'],
+            "filtered_companies": data['filtered'],
+        },
+    }
+
+
+@api_router.get("/candidates")
+async def api_candidates(
+    limit: int = Query(100, le=500),
+    offset: int = Query(0),
+    role: Optional[str] = None,
+):
+    """Get scored candidates (uses cached computation)."""
+    kg = get_kg()
+
+    data = get_cached("candidates_data", lambda: _compute_scored_candidates(kg), ttl=600)
+    scored = data['scored']
+
+    # Filter by role if specified
+    if role:
+        scored = [c for c in scored if c.get('role') == role]
+
+    # Apply pagination
+    paginated = scored[offset:offset + limit]
+
+    return {
+        "data": [
+            {
+                "id": item['person'].id,
+                "name": item['person'].name,
+                "score": item['score'],
+                "signals": item['signals'],
+                "current_company": item['current_company'],
+                "role": item['role'],
+                "is_from_news": item['is_from_news'],
+            }
+            for item in paginated
+        ],
+        "pagination": {
+            "total": len(scored),
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < len(scored),
+        },
+        "metadata": {
+            "total_people": data['total'],
+        },
+    }
+
+
+@api_router.get("/entities")
+async def api_entities(
+    entity_type: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, le=200),
+    search: Optional[str] = None,
+):
+    """Get paginated entities."""
+    kg = get_kg()
+
+    # Get entities
+    query = search or ''
+    all_entities = kg.search_entities(query, entity_type=entity_type)
+
+    # Calculate pagination
+    total = len(all_entities)
+    total_pages = (total + page_size - 1) // page_size
+    start = (page - 1) * page_size
+    end = start + page_size
+
+    entities = all_entities[start:end]
+
+    return {
+        "data": [_entity_to_dict(e) for e in entities],
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "total_items": total,
+        },
+    }
+
+
+@api_router.get("/entity/{entity_id}")
+async def api_entity_detail(entity_id: int):
+    """Get entity detail with relationships."""
+    kg = get_kg()
+
+    entity = kg.get_entity_by_id(entity_id)
+    if not entity:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Entity not found")
+
+    # Get relationships
+    subject_rels = kg.query(subject=entity.name, limit=100)
+    object_rels = kg.query(obj=entity.name, limit=100)
+
+    # Get tags and enrichment
+    tags = kg.get_entity_tags(entity_id)
+    enrichment = kg.get_enrichment(entity_id)
+
+    return {
+        "entity": _entity_to_dict(entity),
+        "relationships": {
+            "as_subject": [_relationship_to_dict(r) for r in subject_rels],
+            "as_object": [_relationship_to_dict(r) for r in object_rels],
+        },
+        "tags": tags,
+        "enrichment": enrichment,
+        "stats": {
+            "total_relationships": len(subject_rels) + len(object_rels),
+        },
+    }
+
+
+@api_router.get("/search")
+async def api_search(
+    q: str = Query(..., min_length=2),
+    entity_type: Optional[str] = None,
+    event_type: Optional[str] = None,
+    limit: int = Query(20, le=100),
+):
+    """Search entities and relationships."""
+    kg = get_kg()
+
+    # Search entities
+    entities = kg.search_entities(q, entity_type=entity_type)[:limit]
+
+    # Search relationships
+    subject_rels = kg.query(subject=q, predicate=event_type, limit=limit)
+    object_rels = kg.query(obj=q, predicate=event_type, limit=limit)
+
+    # Deduplicate relationships
+    seen_ids = set()
+    all_rels = []
+    for r in subject_rels + object_rels:
+        if r.id not in seen_ids:
+            seen_ids.add(r.id)
+            all_rels.append(r)
+
+    return {
+        "query": q,
+        "results": {
+            "entities": [_entity_to_dict(e) for e in entities],
+            "relationships": [_relationship_to_dict(r) for r in all_rels[:limit]],
+        },
+        "total_results": len(entities) + len(all_rels),
+    }
+
+
+@api_router.get("/feeds")
+async def api_feeds():
+    """Get all RSS feeds."""
+    feed_manager = FeedManager()
+    feeds = feed_manager.list_feeds()
+
+    return {
+        "data": [
+            {
+                "name": f.name,
+                "url": f.url,
+                "enabled": f.enabled,
+                "priority": f.priority.value if hasattr(f.priority, 'value') else f.priority,
+                "event_types": f.event_types,
+            }
+            for f in feeds
+        ],
+    }
+
+
+@api_router.get("/pipeline/status")
+async def api_pipeline_status():
+    """Get pipeline status."""
+    state = get_pipeline_state()
+    kg = get_kg()
+    storage = get_storage()
+
+    stats = kg.get_stats()
+    db_stats = storage.get_stats()
+
+    return {
+        "last_run": state.get('last_run') if state else None,
+        "last_stats": state.get('stats') if state else None,
+        "current": {
+            "entities": stats.get('total_entities', 0),
+            "relationships": stats.get('total_relationships', 0),
+            "articles": db_stats.get('total_articles', 0),
+            "high_signal": db_stats.get('high_signal_articles', 0),
+        },
+    }
+
+
+# Register API router
+app.include_router(api_router)
+
+
 if __name__ == "__main__":
     import os
     from dotenv import load_dotenv
