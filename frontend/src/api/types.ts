@@ -179,3 +179,32 @@ export interface PipelineStatus {
     high_signal: number;
   };
 }
+
+export interface WatchedEntity {
+  id: number;
+  entity_id: number;
+  notes: string | null;
+  priority: 'high' | 'medium' | 'low';
+  created_at: string;
+  name: string;
+  entity_type: EntityType;
+  mention_count: number;
+}
+
+export interface WatchlistActivity {
+  entity_id: number;
+  name: string;
+  entity_type: EntityType;
+  rel_id: number;
+  predicate: Predicate;
+  event_date: string | null;
+  context: string | null;
+  related_entity: string;
+  created_at: string;
+}
+
+export interface WatchlistResponse {
+  watched: WatchedEntity[];
+  recent_activity: WatchlistActivity[];
+  unseen_count: number;
+}

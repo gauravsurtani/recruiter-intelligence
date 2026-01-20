@@ -1,10 +1,12 @@
 import { Link } from 'react-router-dom';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Download } from 'lucide-react';
 import { useCompanies } from '../hooks/useApi';
 import { LoadingState } from '../components/shared/LoadingState';
 import { ErrorState } from '../components/shared/ErrorState';
 import { EmptyState } from '../components/shared/EmptyState';
 import { cn } from '../utils/utils';
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 export default function CompaniesPage() {
   const { data, isLoading, error, refetch } = useCompanies({ limit: 50 });
@@ -33,9 +35,18 @@ export default function CompaniesPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">
-        High-Value Companies
-      </h1>
+      <div className="flex items-center justify-between mb-2">
+        <h1 className="text-2xl font-bold text-gray-900">
+          High-Value Companies
+        </h1>
+        <a
+          href={`${API_URL}/api/companies/export`}
+          className="inline-flex items-center px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+        >
+          <Download className="w-4 h-4 mr-2" />
+          Export CSV
+        </a>
+      </div>
       <p className="text-gray-500 mb-1">
         Companies ranked by recruiting opportunity signals: funding,
         acquisitions, hiring activity, departures.

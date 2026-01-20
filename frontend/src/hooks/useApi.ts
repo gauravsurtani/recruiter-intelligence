@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import type {
   StatsResponse,
@@ -12,6 +12,7 @@ import type {
   Feed,
   PipelineStatus,
   Predicate,
+  WatchlistResponse,
 } from '../api/types';
 
 // Dashboard stats
@@ -163,5 +164,38 @@ export const usePipelineStatus = () => {
     queryFn: () =>
       api.get<PipelineStatus>('/pipeline/status').then((r) => r.data),
     staleTime: 30 * 1000,
+  });
+};
+
+// Watchlist
+export const useWatchlist = () => {
+  return useQuery({
+    queryKey: ['watchlist'],
+    queryFn: () =>
+      api.get<WatchlistResponse>('/watchlist').then((r) => r.data),
+    staleTime: 60 * 1000,
+  });
+};
+
+export const useAddToWatchlist = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { entityId: number; notes?: string; priority?: string }) =>
+      api.post(`/watchlist/${params.entityId}`, null, {
+        params: { notes: params.notes || '', priority: params.priority || 'medium' },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['watchlist'] });
+    },
+  });
+};
+
+export const useRemoveFromWatchlist = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (entityId: number) => api.delete(`/watchlist/${entityId}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['watchlist'] });
+    },
   });
 };

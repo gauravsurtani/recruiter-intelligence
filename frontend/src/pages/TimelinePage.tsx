@@ -1,3 +1,4 @@
+import { useSearchParams, Link } from 'react-router-dom';
 import { useRelationships } from '../hooks/useApi';
 import { EntityTag } from '../components/shared/EntityTag';
 import { EventTag } from '../components/shared/EventTag';
@@ -7,17 +8,33 @@ import { LoadingState } from '../components/shared/LoadingState';
 import { ErrorState } from '../components/shared/ErrorState';
 import { EmptyState } from '../components/shared/EmptyState';
 import { formatDate } from '../utils/utils';
+import type { Predicate } from '../api/types';
+
+const PREDICATE_LABELS: Record<string, string> = {
+  ACQUIRED: 'Acquisitions',
+  FUNDED_BY: 'Funding Events',
+  HIRED_BY: 'Hires',
+  DEPARTED_FROM: 'Departures',
+  LAID_OFF: 'Layoffs',
+};
 
 export default function TimelinePage() {
+  const [searchParams] = useSearchParams();
+  const predicateParam = searchParams.get('predicate') as Predicate | null;
+
   const { data, isLoading, error, refetch } = useRelationships({
     limit: 100,
-    days: 30,
+    days: 90,
+    predicate: predicateParam || undefined,
   });
 
   if (isLoading) {
+    const loadingTitle = predicateParam
+      ? PREDICATE_LABELS[predicateParam] || predicateParam
+      : 'Timeline';
     return (
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-6">Timeline</h1>
+        <h1 className="text-2xl font-bold text-gray-900 mb-6">{loadingTitle}</h1>
         <LoadingState rows={10} />
       </div>
     );
@@ -47,12 +64,27 @@ export default function TimelinePage() {
     return new Date(b).getTime() - new Date(a).getTime();
   });
 
+  const pageTitle = predicateParam
+    ? PREDICATE_LABELS[predicateParam] || predicateParam
+    : 'Timeline';
+  const pageDescription = predicateParam
+    ? `All ${PREDICATE_LABELS[predicateParam]?.toLowerCase() || predicateParam.toLowerCase()} from the last 90 days`
+    : 'Recent events from the last 90 days';
+
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">Timeline</h1>
-      <p className="text-gray-500 mb-6">
-        Recent events from the last 30 days
-      </p>
+      <div className="flex items-center justify-between mb-2">
+        <h1 className="text-2xl font-bold text-gray-900">{pageTitle}</h1>
+        {predicateParam && (
+          <Link
+            to="/timeline"
+            className="text-sm text-blue-600 hover:text-blue-800"
+          >
+            View All Events
+          </Link>
+        )}
+      </div>
+      <p className="text-gray-500 mb-6">{pageDescription}</p>
 
       {sortedDates.length === 0 ? (
         <EmptyState

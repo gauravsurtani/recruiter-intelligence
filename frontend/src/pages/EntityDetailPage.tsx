@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ExternalLink, ArrowLeft } from 'lucide-react';
-import { useEntity } from '../hooks/useApi';
+import { ExternalLink, ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { useEntity, useAddToWatchlist, useRemoveFromWatchlist, useWatchlist } from '../hooks/useApi';
 import { EntityTag } from '../components/shared/EntityTag';
 import { EventTag } from '../components/shared/EventTag';
 import { ConfidenceBadge } from '../components/shared/ConfidenceBadge';
@@ -13,9 +14,29 @@ import { formatDate, cn } from '../utils/utils';
 
 export default function EntityDetailPage() {
   const { entityId } = useParams<{ entityId: string }>();
-  const { data, isLoading, error, refetch } = useEntity(
-    entityId ? parseInt(entityId) : undefined
-  );
+  const parsedEntityId = entityId ? parseInt(entityId) : undefined;
+  const { data, isLoading, error, refetch } = useEntity(parsedEntityId);
+  const { data: watchlistData, refetch: refetchWatchlist } = useWatchlist();
+  const addToWatchlist = useAddToWatchlist();
+  const removeFromWatchlist = useRemoveFromWatchlist();
+  const [watchLoading, setWatchLoading] = useState(false);
+
+  const isWatched = watchlistData?.watched.some((w) => w.entity_id === parsedEntityId);
+
+  const handleToggleWatch = async () => {
+    if (!parsedEntityId) return;
+    setWatchLoading(true);
+    try {
+      if (isWatched) {
+        await removeFromWatchlist.mutateAsync(parsedEntityId);
+      } else {
+        await addToWatchlist.mutateAsync({ entityId: parsedEntityId });
+      }
+      refetchWatchlist();
+    } finally {
+      setWatchLoading(false);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -59,17 +80,42 @@ export default function EntityDetailPage() {
 
       {/* Header */}
       <div className="mb-6">
-        <div className="flex items-center gap-3 mb-2">
-          <span
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-3">
+            <span
+              className={cn(
+                'px-3 py-1 rounded-full text-sm font-medium capitalize',
+                entity.entity_type === 'company' && 'bg-blue-100 text-blue-800',
+                entity.entity_type === 'person' && 'bg-purple-100 text-purple-800',
+                entity.entity_type === 'investor' && 'bg-green-100 text-green-800'
+              )}
+            >
+              {entity.entity_type}
+            </span>
+          </div>
+          <button
+            onClick={handleToggleWatch}
+            disabled={watchLoading}
             className={cn(
-              'px-3 py-1 rounded-full text-sm font-medium capitalize',
-              entity.entity_type === 'company' && 'bg-blue-100 text-blue-800',
-              entity.entity_type === 'person' && 'bg-purple-100 text-purple-800',
-              entity.entity_type === 'investor' && 'bg-green-100 text-green-800'
+              'inline-flex items-center px-4 py-2 rounded-md text-sm font-medium transition-colors',
+              isWatched
+                ? 'bg-yellow-100 text-yellow-800 hover:bg-yellow-200'
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200',
+              watchLoading && 'opacity-50 cursor-not-allowed'
             )}
           >
-            {entity.entity_type}
-          </span>
+            {isWatched ? (
+              <>
+                <EyeOff className="h-4 w-4 mr-2" />
+                Unwatch
+              </>
+            ) : (
+              <>
+                <Eye className="h-4 w-4 mr-2" />
+                Watch
+              </>
+            )}
+          </button>
         </div>
         <h1 className="text-3xl font-bold text-gray-900">{entity.name}</h1>
       </div>

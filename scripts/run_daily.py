@@ -7,12 +7,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+# Load environment variables (DATABASE_URL for Supabase)
+from dotenv import load_dotenv
+load_dotenv()
+
+from src.storage.factory import is_postgres
 from src.pipeline.daily import run_daily_pipeline
 
 
 def main():
     print("\n" + "=" * 50)
     print("RECRUITER INTELLIGENCE PIPELINE")
+    print("=" * 50)
+    print(f"Database: {'Supabase (PostgreSQL)' if is_postgres() else 'SQLite (local)'}")
     print("=" * 50 + "\n")
 
     stats = asyncio.run(run_daily_pipeline())

@@ -57,6 +57,15 @@ CONFIDENCE GUIDELINES:
 - 0.70: Mentioned but details unclear
 - Below 0.70: Do not include
 
+DATE EXTRACTION (CRITICAL):
+- Extract the date when the event HAPPENED, not when article was published
+- If article says "today", "just announced", "this morning" → use {today_date}
+- If article says "yesterday" → use the day before {today_date}
+- If article says "last week", "recently" → estimate within 7 days of {today_date}
+- If article mentions specific date like "January 10" → use that date with current year
+- If article mentions "Q1 2026" or vague timing → use first day of that period
+- ALWAYS try to extract a date - recruiters need to know WHEN things happened
+
 Return ONLY valid JSON (no markdown, no explanation):
 {{
   "entities": [
@@ -68,7 +77,8 @@ Return ONLY valid JSON (no markdown, no explanation):
       "predicate": "RELATIONSHIP_TYPE",
       "object": "Entity name (must match an entity above)",
       "context": "Exact quote or close paraphrase from article",
-      "confidence": 0.70-1.0
+      "confidence": 0.70-1.0,
+      "event_date": "YYYY-MM-DD or null"
     }}
   ],
   "event_date": "YYYY-MM-DD or null",
@@ -102,6 +112,13 @@ ARTICLE CONTENT:
         ' Corporation', ' Company', ' Co.', ' Co', ' PLC', ' LP', ' LLP'
     ]
 
+    # Valid predicates - anything else will be rejected
+    VALID_PREDICATES = {
+        'ACQUIRED', 'FUNDED_BY', 'HIRED_BY', 'DEPARTED_FROM', 'FOUNDED',
+        'CEO_OF', 'CTO_OF', 'CFO_OF', 'OFFICER_OF', 'EXECUTIVE_OF', 'DIRECTOR_OF',
+        'INVESTED_IN', 'LAID_OFF', 'RAISED_FUNDING', 'FILED_IPO'
+    }
+
     def __init__(self, llm_client: LLMClient = None):
         self.llm_client = llm_client or LLMClient()
         self.system_prompt = """You are an expert at extracting structured business intelligence from news articles.
@@ -124,11 +141,15 @@ You extract data for a recruiting intelligence system that tracks:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=10)
     )
-    async def extract(self, title: str, content: str) -> ExtractionResult:
+    async def extract(self, title: str, content: str, pre_extracted=None) -> ExtractionResult:
         """Extract entities and relationships using LLM."""
+        from datetime import date as date_type
+        today = date_type.today().isoformat()
+
         prompt = self.EXTRACTION_PROMPT.format(
             title=title,
-            content=content[:4000]  # Limit content length
+            content=content[:4000],  # Limit content length
+            today_date=today
         )
 
         try:
@@ -225,6 +246,14 @@ You extract data for a recruiting intelligence system that tracks:
                     confidence=0.9
                 ))
 
+            # Parse global event date first (fallback)
+            global_event_date = None
+            if data.get("event_date"):
+                try:
+                    global_event_date = date.fromisoformat(data["event_date"])
+                except ValueError:
+                    pass
+
             # Parse relationships (only if both entities are valid)
             entity_names = {e.name.lower() for e in entities}
             relationships = []
@@ -238,10 +267,24 @@ You extract data for a recruiting intelligence system that tracks:
                 if confidence < 0.70:
                     continue
 
+                # Validate predicate - normalize and check against whitelist
+                predicate = predicate.upper().replace(' ', '_')
+                if predicate not in self.VALID_PREDICATES:
+                    logger.debug("invalid_predicate_skipped", predicate=predicate)
+                    continue
+
                 if subject and predicate and obj:
                     # Normalize names to match entities
                     subject_norm = self._normalize_entity_name(subject, "unknown")
                     obj_norm = self._normalize_entity_name(obj, "unknown")
+
+                    # Parse relationship-specific date, fall back to global
+                    rel_event_date = global_event_date
+                    if r.get("event_date"):
+                        try:
+                            rel_event_date = date.fromisoformat(r["event_date"])
+                        except ValueError:
+                            pass
 
                     relationships.append(Relationship(
                         subject=subject_norm,
@@ -250,16 +293,12 @@ You extract data for a recruiting intelligence system that tracks:
                         object=obj_norm,
                         object_type=self._get_entity_type(obj_norm, entities),
                         confidence=confidence,
-                        context=r.get("context", "")
+                        context=r.get("context", ""),
+                        event_date=rel_event_date
                     ))
 
-            # Parse date
-            event_date = None
-            if data.get("event_date"):
-                try:
-                    event_date = date.fromisoformat(data["event_date"])
-                except ValueError:
-                    pass
+            # Use global date for backward compatibility
+            event_date = global_event_date
 
             logger.info(
                 "extraction_complete",

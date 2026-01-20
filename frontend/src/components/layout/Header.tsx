@@ -5,6 +5,7 @@ const navItems = [
   { label: 'Dashboard', href: '/' },
   { label: 'Companies', href: '/companies' },
   { label: 'Candidates', href: '/candidates' },
+  { label: 'Watchlist', href: '/watchlist' },
   { label: 'Search', href: '/search' },
   { label: 'Timeline', href: '/timeline' },
 ];

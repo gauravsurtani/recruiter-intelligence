@@ -676,3 +676,171 @@ class PostgresKnowledgeGraph:
             if row:
                 return self._row_to_entity(cursor, row)
             return None
+
+    def person_trajectory(self, person: str):
+        """Get full career trajectory of a person."""
+        hired = self.query(subject=person, predicate="HIRED_BY")
+        departed = self.query(subject=person, predicate="DEPARTED_FROM")
+        from datetime import date
+        return sorted(hired + departed, key=lambda r: r.event_date or date.min, reverse=True)
+
+    # === Tagging Methods ===
+
+    def add_tag(self, entity_id: str, tag: str) -> bool:
+        """Add a tag to an entity."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute("""
+                    INSERT INTO entity_tags (entity_id, tag)
+                    VALUES (%s, %s)
+                    ON CONFLICT (entity_id, tag) DO NOTHING
+                """, (entity_id, tag.lower().strip()))
+                return True
+            except Exception as e:
+                logger.error("tag_add_failed", error=str(e))
+                return False
+
+    def remove_tag(self, entity_id: str, tag: str) -> bool:
+        """Remove a tag from an entity."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute("""
+                    DELETE FROM entity_tags
+                    WHERE entity_id = %s AND tag = %s
+                """, (entity_id, tag.lower().strip()))
+                return True
+            except Exception as e:
+                logger.error("tag_remove_failed", error=str(e))
+                return False
+
+    def get_entity_tags(self, entity_id: str) -> List[str]:
+        """Get all tags for an entity."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT tag FROM entity_tags WHERE entity_id = %s
+            """, (entity_id,))
+            return [row[0] for row in cursor.fetchall()]
+
+    def get_entities_by_tag(self, tag: str):
+        """Get all entities with a specific tag."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT e.* FROM entities e
+                JOIN entity_tags t ON e.id = t.entity_id
+                WHERE t.tag = %s
+                ORDER BY e.mention_count DESC
+            """, (tag.lower().strip(),))
+            return [self._row_to_entity(cursor, row) for row in cursor.fetchall()]
+
+    def get_all_tags(self) -> List[dict]:
+        """Get all tags with counts."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT tag, COUNT(*) as count
+                FROM entity_tags
+                GROUP BY tag
+                ORDER BY count DESC
+            """)
+            return [{"tag": row[0], "count": row[1]} for row in cursor.fetchall()]
+
+    # === Watchlist Methods ===
+
+    def add_to_watchlist(self, entity_id: str, notes: str = "", priority: str = "medium") -> bool:
+        """Add an entity to the watchlist."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute("""
+                    INSERT INTO watchlist (entity_id, notes, priority)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (entity_id) DO UPDATE SET
+                        notes = EXCLUDED.notes,
+                        priority = EXCLUDED.priority
+                """, (entity_id, notes, priority))
+                logger.info("watchlist_added", entity_id=entity_id)
+                return True
+            except Exception as e:
+                logger.error("watchlist_add_failed", error=str(e))
+                return False
+
+    def remove_from_watchlist(self, entity_id: str) -> bool:
+        """Remove an entity from the watchlist."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute("DELETE FROM watchlist WHERE entity_id = %s", (entity_id,))
+                return True
+            except Exception as e:
+                logger.error("watchlist_remove_failed", error=str(e))
+                return False
+
+    def get_watchlist(self) -> List[dict]:
+        """Get all watched entities with their details."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT w.id, w.entity_id, w.notes, w.priority, w.created_at,
+                       e.name, e.entity_type, e.mention_count
+                FROM watchlist w
+                JOIN entities e ON w.entity_id = e.id
+                ORDER BY
+                    CASE w.priority
+                        WHEN 'high' THEN 1
+                        WHEN 'medium' THEN 2
+                        ELSE 3
+                    END,
+                    w.created_at DESC
+            """)
+            columns = [desc[0] for desc in cursor.description]
+            return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    def is_watched(self, entity_id: str) -> bool:
+        """Check if an entity is on the watchlist."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM watchlist WHERE entity_id = %s", (entity_id,)
+            )
+            return cursor.fetchone() is not None
+
+    def get_watchlist_activity(self, days: int = 7) -> List[dict]:
+        """Get recent activity for watched entities."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT
+                    e.id as entity_id, e.name, e.entity_type,
+                    r.id as rel_id, r.predicate, r.start_date as event_date, r.context,
+                    CASE
+                        WHEN r.subject_id = e.id THEN o.name
+                        ELSE s.name
+                    END as related_entity,
+                    r.created_at
+                FROM watchlist w
+                JOIN entities e ON w.entity_id = e.id
+                JOIN relationships r ON (r.subject_id = e.id OR r.object_id = e.id)
+                LEFT JOIN entities s ON r.subject_id = s.id
+                LEFT JOIN entities o ON r.object_id = o.id
+                WHERE r.created_at >= NOW() - INTERVAL '%s days'
+                ORDER BY r.created_at DESC
+                LIMIT 100
+            """, (days,))
+            columns = [desc[0] for desc in cursor.description]
+            return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    def get_unseen_activity_count(self) -> int:
+        """Get count of unseen activity for watched entities."""
+        with self._connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT COUNT(DISTINCT r.id)
+                FROM watchlist w
+                JOIN relationships r ON (r.subject_id = w.entity_id OR r.object_id = w.entity_id)
+                WHERE r.created_at >= NOW() - INTERVAL '7 days'
+            """)
+            return cursor.fetchone()[0] or 0

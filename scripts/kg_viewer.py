@@ -2183,12 +2183,13 @@ async def candidates():
 
 
 @app.get("/entity/{entity_id}", response_class=HTMLResponse)
-async def entity_detail(entity_id: int):
+async def entity_detail(entity_id: str):
     """Entity detail page with all relationships, tags, and enrichment."""
     kg = get_kg()
 
-    # Use new get_entity_by_id method
-    entity = kg.get_entity_by_id(entity_id)
+    # Handle both int (SQLite) and UUID (Postgres) entity IDs
+    parsed_id = int(entity_id) if entity_id.isdigit() else entity_id
+    entity = kg.get_entity_by_id(parsed_id)
 
     if not entity:
         return render('<h1>Entity Not Found</h1>', title_suffix='Not Found')
@@ -2198,8 +2199,8 @@ async def entity_detail(entity_id: int):
     object_rels = kg.query(obj=entity.name, limit=100)
 
     # Get tags and enrichment
-    tags = kg.get_entity_tags(entity_id)
-    enrichment = kg.get_enrichment(entity_id)
+    tags = kg.get_entity_tags(parsed_id)
+    enrichment = kg.get_enrichment(parsed_id)
 
     # Build breadcrumb
     if entity.entity_type == 'company':
@@ -2533,21 +2534,25 @@ async def entity_detail(entity_id: int):
 
 
 @app.post("/entity/{entity_id}/tag")
-async def add_entity_tag(entity_id: int, tag: str = Form(...)):
+async def add_entity_tag(entity_id: str, tag: str = Form(...)):
     """Add a tag to an entity."""
     kg = get_kg()
+    # Handle both int (SQLite) and UUID (Postgres) entity IDs
+    parsed_id = int(entity_id) if entity_id.isdigit() else entity_id
     if tag and tag.strip():
-        kg.add_tag(entity_id, tag.strip())
+        kg.add_tag(parsed_id, tag.strip())
     return RedirectResponse(url=f"/entity/{entity_id}", status_code=303)
 
 
 @app.get("/entity/{entity_id}/enrich", response_class=HTMLResponse)
-async def enrich_entity(entity_id: int):
+async def enrich_entity(entity_id: str):
     """Trigger enrichment for an entity."""
     from src.enrichment.enrichment_service import EnrichmentService
 
     kg = get_kg()
-    entity = kg.get_entity_by_id(entity_id)
+    # Handle both int (SQLite) and UUID (Postgres) entity IDs
+    parsed_id = int(entity_id) if entity_id.isdigit() else entity_id
+    entity = kg.get_entity_by_id(parsed_id)
 
     if not entity:
         return render('<h1>Entity Not Found</h1>', title_suffix='Not Found')
@@ -2555,9 +2560,9 @@ async def enrich_entity(entity_id: int):
     service = EnrichmentService(kg)
 
     if entity.entity_type == "company":
-        result = await service.enrich_company(entity_id)
+        result = await service.enrich_company(parsed_id)
     elif entity.entity_type == "person":
-        result = await service.enrich_person(entity_id)
+        result = await service.enrich_person(parsed_id)
     else:
         result = None
 
@@ -3029,6 +3034,83 @@ async def api_candidates(
     }
 
 
+@api_router.get("/companies/export")
+async def api_companies_export():
+    """Export all scored companies as CSV."""
+    from fastapi.responses import StreamingResponse
+    import csv
+    import io
+
+    kg = get_kg()
+    data = get_cached("companies_data", lambda: _compute_scored_companies(kg), ttl=600)
+    scored = data['scored']
+
+    # Create CSV in memory
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    # Header
+    writer.writerow(['Name', 'Score', 'Signals', 'Source', 'LinkedIn URL'])
+
+    # Data rows
+    for item in scored:
+        linkedin_slug = item['company'].name.lower().replace(' ', '-')
+        writer.writerow([
+            item['company'].name,
+            item['score'],
+            ', '.join(item['signals']),
+            item['source_type'],
+            f'https://linkedin.com/company/{linkedin_slug}'
+        ])
+
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=companies.csv"}
+    )
+
+
+@api_router.get("/candidates/export")
+async def api_candidates_export():
+    """Export all scored candidates as CSV."""
+    from fastapi.responses import StreamingResponse
+    import csv
+    import io
+    import urllib.parse
+
+    kg = get_kg()
+    data = get_cached("candidates_data", lambda: _compute_scored_candidates(kg), ttl=600)
+    scored = data['scored']
+
+    # Create CSV in memory
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    # Header
+    writer.writerow(['Name', 'Score', 'Role', 'Company', 'Source', 'Signals', 'LinkedIn URL'])
+
+    # Data rows
+    for item in scored:
+        linkedin_url = f"https://www.linkedin.com/search/results/all/?keywords={urllib.parse.quote(item['person'].name)}"
+        writer.writerow([
+            item['person'].name,
+            item['score'],
+            item['role'] or '',
+            item['current_company'] or '',
+            'News' if item['is_from_news'] else 'SEC',
+            ', '.join(item['signals']),
+            linkedin_url
+        ])
+
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=candidates.csv"}
+    )
+
+
 @api_router.get("/entities")
 async def api_entities(
     entity_type: Optional[str] = None,
@@ -3063,11 +3145,13 @@ async def api_entities(
 
 
 @api_router.get("/entity/{entity_id}")
-async def api_entity_detail(entity_id: int):
+async def api_entity_detail(entity_id: str):
     """Get entity detail with relationships."""
     kg = get_kg()
 
-    entity = kg.get_entity_by_id(entity_id)
+    # Handle both int (SQLite) and UUID (Postgres) entity IDs
+    parsed_id = int(entity_id) if entity_id.isdigit() else entity_id
+    entity = kg.get_entity_by_id(parsed_id)
     if not entity:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Entity not found")
@@ -3077,8 +3161,8 @@ async def api_entity_detail(entity_id: int):
     object_rels = kg.query(obj=entity.name, limit=100)
 
     # Get tags and enrichment
-    tags = kg.get_entity_tags(entity_id)
-    enrichment = kg.get_enrichment(entity_id)
+    tags = kg.get_entity_tags(parsed_id)
+    enrichment = kg.get_enrichment(parsed_id)
 
     return {
         "entity": _entity_to_dict(entity),
@@ -3169,6 +3253,62 @@ async def api_pipeline_status():
             "high_signal": db_stats.get('high_signal_articles', 0),
         },
     }
+
+
+# === WATCHLIST API ===
+
+@api_router.get("/watchlist")
+async def api_get_watchlist():
+    """Get all watched entities with their details and recent activity."""
+    kg = get_kg()
+    watchlist = kg.get_watchlist()
+    activity = kg.get_watchlist_activity(days=7)
+    unseen_count = kg.get_unseen_activity_count()
+
+    return {
+        "watched": watchlist,
+        "recent_activity": activity,
+        "unseen_count": unseen_count,
+    }
+
+
+@api_router.post("/watchlist/{entity_id}")
+async def api_add_to_watchlist(
+    entity_id: str,
+    notes: str = "",
+    priority: str = "medium"
+):
+    """Add an entity to the watchlist."""
+    kg = get_kg()
+    # Handle both int (SQLite) and UUID (Postgres) entity IDs
+    parsed_id = int(entity_id) if entity_id.isdigit() else entity_id
+    entity = kg.get_entity_by_id(parsed_id)
+    if not entity:
+        raise HTTPException(status_code=404, detail="Entity not found")
+
+    success = kg.add_to_watchlist(parsed_id, notes, priority)
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to add to watchlist")
+
+    return {"success": True, "entity_id": entity_id, "name": entity.name}
+
+
+@api_router.delete("/watchlist/{entity_id}")
+async def api_remove_from_watchlist(entity_id: str):
+    """Remove an entity from the watchlist."""
+    kg = get_kg()
+    # Handle both int (SQLite) and UUID (Postgres) entity IDs
+    parsed_id = int(entity_id) if entity_id.isdigit() else entity_id
+    success = kg.remove_from_watchlist(parsed_id)
+    return {"success": success, "entity_id": entity_id}
+
+
+@api_router.get("/watchlist/activity")
+async def api_watchlist_activity(days: int = Query(7, le=30)):
+    """Get recent activity for watched entities."""
+    kg = get_kg()
+    activity = kg.get_watchlist_activity(days=days)
+    return {"activity": activity, "days": days}
 
 
 # Register API router

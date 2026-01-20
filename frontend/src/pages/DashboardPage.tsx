@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useStats, useRelationships } from '../hooks/useApi';
+import { useStats, useRelationships, useWatchlist } from '../hooks/useApi';
 import { StatCard } from '../components/shared/StatCard';
 import { EntityTag } from '../components/shared/EntityTag';
 import { ConfidenceBadge } from '../components/shared/ConfidenceBadge';
@@ -7,6 +7,8 @@ import { SourceLink } from '../components/shared/SourceLink';
 import { LoadingState } from '../components/shared/LoadingState';
 import { ErrorState } from '../components/shared/ErrorState';
 import { EmptyState } from '../components/shared/EmptyState';
+import { EventTag } from '../components/shared/EventTag';
+import { Eye, Building2, Users, Download } from 'lucide-react';
 
 function RecentEventsTable({
   title,
@@ -90,8 +92,11 @@ function RecentEventsTable({
   );
 }
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
 export default function DashboardPage() {
   const { data: stats, isLoading, error, refetch } = useStats();
+  const { data: watchlistData } = useWatchlist();
 
   if (isLoading) {
     return (
@@ -156,27 +161,113 @@ export default function DashboardPage() {
         />
       </div>
 
+      {/* Quick Actions */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+        <Link
+          to="/companies"
+          className="flex items-center gap-3 p-4 bg-white rounded-lg border border-gray-200 hover:border-blue-500 hover:shadow-sm transition-all"
+        >
+          <Building2 className="h-8 w-8 text-blue-500" />
+          <div>
+            <div className="font-semibold text-gray-900">Companies</div>
+            <div className="text-sm text-gray-500">View hiring signals</div>
+          </div>
+        </Link>
+        <Link
+          to="/candidates"
+          className="flex items-center gap-3 p-4 bg-white rounded-lg border border-gray-200 hover:border-purple-500 hover:shadow-sm transition-all"
+        >
+          <Users className="h-8 w-8 text-purple-500" />
+          <div>
+            <div className="font-semibold text-gray-900">Candidates</div>
+            <div className="text-sm text-gray-500">Find talent</div>
+          </div>
+        </Link>
+        <Link
+          to="/watchlist"
+          className="flex items-center gap-3 p-4 bg-white rounded-lg border border-gray-200 hover:border-yellow-500 hover:shadow-sm transition-all relative"
+        >
+          <Eye className="h-8 w-8 text-yellow-500" />
+          <div>
+            <div className="font-semibold text-gray-900">Watchlist</div>
+            <div className="text-sm text-gray-500">
+              {watchlistData?.watched.length || 0} tracked
+            </div>
+          </div>
+          {(watchlistData?.unseen_count || 0) > 0 && (
+            <span className="absolute top-2 right-2 inline-flex items-center justify-center w-5 h-5 text-xs font-bold text-white bg-red-500 rounded-full">
+              {watchlistData?.unseen_count}
+            </span>
+          )}
+        </Link>
+        <a
+          href={`${API_URL}/api/companies/export`}
+          className="flex items-center gap-3 p-4 bg-white rounded-lg border border-gray-200 hover:border-green-500 hover:shadow-sm transition-all"
+        >
+          <Download className="h-8 w-8 text-green-500" />
+          <div>
+            <div className="font-semibold text-gray-900">Export</div>
+            <div className="text-sm text-gray-500">Download CSV</div>
+          </div>
+        </a>
+      </div>
+
+      {/* Watchlist Activity (if any watched) */}
+      {watchlistData && watchlistData.recent_activity.length > 0 && (
+        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-8">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-semibold text-yellow-800 flex items-center gap-2">
+              <Eye className="h-5 w-5" />
+              Watchlist Activity
+            </h2>
+            <Link
+              to="/watchlist"
+              className="text-sm text-yellow-700 hover:text-yellow-900"
+            >
+              View All
+            </Link>
+          </div>
+          <div className="space-y-2">
+            {watchlistData.recent_activity.slice(0, 3).map((activity, idx) => (
+              <div
+                key={`${activity.rel_id}-${idx}`}
+                className="flex items-center gap-2 text-sm"
+              >
+                <Link
+                  to={`/entity/${activity.entity_id}`}
+                  className="font-medium text-yellow-900 hover:underline"
+                >
+                  {activity.name}
+                </Link>
+                <EventTag predicate={activity.predicate} />
+                <span className="text-yellow-700">{activity.related_entity}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Recent Events Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <RecentEventsTable
           title="Recent Acquisitions"
           predicate="ACQUIRED"
-          viewAllHref="/search?event_type=ACQUIRED"
+          viewAllHref="/timeline?predicate=ACQUIRED"
         />
         <RecentEventsTable
           title="Recent Funding"
           predicate="FUNDED_BY"
-          viewAllHref="/search?event_type=FUNDED_BY"
+          viewAllHref="/timeline?predicate=FUNDED_BY"
         />
         <RecentEventsTable
           title="Recent Hires"
           predicate="HIRED_BY"
-          viewAllHref="/search?event_type=HIRED_BY"
+          viewAllHref="/timeline?predicate=HIRED_BY"
         />
         <RecentEventsTable
           title="Recent Departures"
           predicate="DEPARTED_FROM"
-          viewAllHref="/search?event_type=DEPARTED_FROM"
+          viewAllHref="/timeline?predicate=DEPARTED_FROM"
         />
       </div>
     </div>

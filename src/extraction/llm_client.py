@@ -10,11 +10,20 @@ logger = structlog.get_logger()
 
 
 class LLMClient:
-    """Unified LLM client supporting Gemini, Anthropic, and OpenAI."""
+    """Unified LLM client supporting Gemini, Anthropic, OpenAI, and OpenRouter."""
 
-    def __init__(self, provider: str = None, api_key: str = None):
+    # OpenRouter free models (no API key cost)
+    OPENROUTER_FREE_MODELS = [
+        "google/gemma-2-9b-it:free",
+        "meta-llama/llama-3.1-8b-instruct:free",
+        "mistralai/mistral-7b-instruct:free",
+        "qwen/qwen-2-7b-instruct:free",
+    ]
+
+    def __init__(self, provider: str = None, api_key: str = None, model: str = None):
         self.provider = provider or settings.llm_provider
         self._api_key = api_key
+        self._model_override = model  # Allow model override for OpenRouter
         self._client = None
 
     def _get_client(self):
@@ -43,6 +52,17 @@ class LLMClient:
                 raise ValueError("OpenAI API key not configured")
             self._client = openai.AsyncOpenAI(api_key=api_key)
 
+        elif self.provider == "openrouter":
+            import openai
+            api_key = self._api_key or settings.openrouter_api_key
+            if not api_key:
+                raise ValueError("OpenRouter API key not configured. Set RI_OPENROUTER_API_KEY environment variable.")
+            # OpenRouter uses OpenAI-compatible API
+            self._client = openai.AsyncOpenAI(
+                api_key=api_key,
+                base_url="https://openrouter.ai/api/v1"
+            )
+
         else:
             raise ValueError(f"Unknown LLM provider: {self.provider}")
 
@@ -69,6 +89,8 @@ class LLMClient:
                 return await self._complete_gemini(client, prompt, system, max_tokens, temperature)
             elif self.provider == "anthropic":
                 return await self._complete_anthropic(client, prompt, system, max_tokens, temperature)
+            elif self.provider == "openrouter":
+                return await self._complete_openrouter(client, prompt, system, max_tokens, temperature)
             else:
                 return await self._complete_openai(client, prompt, system, max_tokens, temperature)
 
@@ -128,5 +150,29 @@ class LLMClient:
             max_tokens=max_tokens,
             temperature=temperature,
             messages=messages
+        )
+        return response.choices[0].message.content
+
+    async def _complete_openrouter(self, client, prompt: str, system: str, max_tokens: int, temperature: float) -> str:
+        """Call OpenRouter API (OpenAI-compatible with free models)."""
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        # Use model override or default to free Gemma model
+        model = self._model_override or settings.openrouter_model or "google/gemma-2-9b-it:free"
+
+        logger.debug("openrouter_request", model=model)
+
+        response = await client.chat.completions.create(
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            messages=messages,
+            extra_headers={
+                "HTTP-Referer": "https://recruiter-intelligence.app",
+                "X-Title": "Recruiter Intelligence"
+            }
         )
         return response.choices[0].message.content

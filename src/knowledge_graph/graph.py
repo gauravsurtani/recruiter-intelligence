@@ -78,6 +78,27 @@ class KnowledgeGraph(KnowledgeGraphInterface):
         UNIQUE(entity_id, tag)
     );
 
+    -- Watchlist for tracking entities
+    CREATE TABLE IF NOT EXISTS kg_watchlist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_id INTEGER REFERENCES kg_entities(id) ON DELETE CASCADE,
+        notes TEXT,
+        priority TEXT DEFAULT 'medium',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(entity_id)
+    );
+
+    -- Activity log for watched entities (new events)
+    CREATE TABLE IF NOT EXISTS kg_activity (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_id INTEGER REFERENCES kg_entities(id),
+        relationship_id INTEGER REFERENCES kg_relationships(id),
+        activity_type TEXT NOT NULL,
+        summary TEXT,
+        seen BOOLEAN DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
     -- Indexes
     CREATE INDEX IF NOT EXISTS idx_kg_entities_type ON kg_entities(entity_type);
     CREATE INDEX IF NOT EXISTS idx_kg_entities_name ON kg_entities(normalized_name);
@@ -89,6 +110,9 @@ class KnowledgeGraph(KnowledgeGraphInterface):
     CREATE INDEX IF NOT EXISTS idx_kg_enrichment_entity ON kg_enrichment(entity_id);
     CREATE INDEX IF NOT EXISTS idx_kg_tags_entity ON kg_tags(entity_id);
     CREATE INDEX IF NOT EXISTS idx_kg_tags_tag ON kg_tags(tag);
+    CREATE INDEX IF NOT EXISTS idx_kg_watchlist_entity ON kg_watchlist(entity_id);
+    CREATE INDEX IF NOT EXISTS idx_kg_activity_entity ON kg_activity(entity_id);
+    CREATE INDEX IF NOT EXISTS idx_kg_activity_seen ON kg_activity(seen);
     """
 
     def __init__(self, db_path: str = None):
@@ -520,3 +544,92 @@ class KnowledgeGraph(KnowledgeGraphInterface):
                 ORDER BY count DESC
             """)
             return [{"tag": row["tag"], "count": row["count"]} for row in cursor.fetchall()]
+
+    # === Watchlist Methods ===
+
+    def add_to_watchlist(self, entity_id: int, notes: str = "", priority: str = "medium") -> bool:
+        """Add an entity to the watchlist."""
+        with self._connection() as conn:
+            try:
+                conn.execute("""
+                    INSERT INTO kg_watchlist (entity_id, notes, priority)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(entity_id) DO UPDATE SET
+                        notes = excluded.notes,
+                        priority = excluded.priority
+                """, (entity_id, notes, priority))
+                logger.info("watchlist_added", entity_id=entity_id)
+                return True
+            except Exception as e:
+                logger.error("watchlist_add_failed", error=str(e))
+                return False
+
+    def remove_from_watchlist(self, entity_id: int) -> bool:
+        """Remove an entity from the watchlist."""
+        with self._connection() as conn:
+            try:
+                conn.execute("DELETE FROM kg_watchlist WHERE entity_id = ?", (entity_id,))
+                return True
+            except Exception as e:
+                logger.error("watchlist_remove_failed", error=str(e))
+                return False
+
+    def get_watchlist(self) -> List[dict]:
+        """Get all watched entities with their details."""
+        with self._connection() as conn:
+            cursor = conn.execute("""
+                SELECT w.id, w.entity_id, w.notes, w.priority, w.created_at,
+                       e.name, e.entity_type, e.mention_count
+                FROM kg_watchlist w
+                JOIN kg_entities e ON w.entity_id = e.id
+                ORDER BY
+                    CASE w.priority
+                        WHEN 'high' THEN 1
+                        WHEN 'medium' THEN 2
+                        ELSE 3
+                    END,
+                    w.created_at DESC
+            """)
+            return [dict(row) for row in cursor.fetchall()]
+
+    def is_watched(self, entity_id: int) -> bool:
+        """Check if an entity is on the watchlist."""
+        with self._connection() as conn:
+            cursor = conn.execute(
+                "SELECT 1 FROM kg_watchlist WHERE entity_id = ?", (entity_id,)
+            )
+            return cursor.fetchone() is not None
+
+    def get_watchlist_activity(self, days: int = 7) -> List[dict]:
+        """Get recent activity for watched entities."""
+        with self._connection() as conn:
+            cursor = conn.execute("""
+                SELECT
+                    e.id as entity_id, e.name, e.entity_type,
+                    r.id as rel_id, r.predicate, r.event_date, r.context,
+                    CASE
+                        WHEN r.subject_id = e.id THEN o.name
+                        ELSE s.name
+                    END as related_entity,
+                    r.created_at
+                FROM kg_watchlist w
+                JOIN kg_entities e ON w.entity_id = e.id
+                JOIN kg_relationships r ON (r.subject_id = e.id OR r.object_id = e.id)
+                LEFT JOIN kg_entities s ON r.subject_id = s.id
+                LEFT JOIN kg_entities o ON r.object_id = o.id
+                WHERE r.created_at >= datetime('now', ?)
+                ORDER BY r.created_at DESC
+                LIMIT 100
+            """, (f'-{days} days',))
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_unseen_activity_count(self) -> int:
+        """Get count of unseen activity for watched entities."""
+        with self._connection() as conn:
+            cursor = conn.execute("""
+                SELECT COUNT(DISTINCT r.id)
+                FROM kg_watchlist w
+                JOIN kg_relationships r ON (r.subject_id = w.entity_id OR r.object_id = w.entity_id)
+                WHERE r.created_at >= datetime('now', '-7 days')
+            """)
+            return cursor.fetchone()[0]

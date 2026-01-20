@@ -280,11 +280,25 @@ class EntityResolver:
                     new_type = 'company'
 
                 if new_type:
-                    conn.execute("""
-                        UPDATE kg_entities SET entity_type = ? WHERE id = ?
-                    """, (new_type, entity_id))
-                    logger.info("entity_type_fixed", name=name, new_type=new_type)
-                    fixed += 1
+                    # Check if updating would create a duplicate
+                    normalized = name.lower().strip()
+                    existing = conn.execute("""
+                        SELECT id FROM kg_entities
+                        WHERE normalized_name = ? AND entity_type = ? AND id != ?
+                    """, (normalized, new_type, entity_id)).fetchone()
+
+                    if existing:
+                        logger.info("entity_type_fix_skipped", name=name, new_type=new_type, reason="would_create_duplicate")
+                        continue
+
+                    try:
+                        conn.execute("""
+                            UPDATE kg_entities SET entity_type = ? WHERE id = ?
+                        """, (new_type, entity_id))
+                        logger.info("entity_type_fixed", name=name, new_type=new_type)
+                        fixed += 1
+                    except Exception as e:
+                        logger.warning("entity_type_fix_failed", name=name, new_type=new_type, error=str(e))
 
             conn.commit()
 

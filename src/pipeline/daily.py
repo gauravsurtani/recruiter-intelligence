@@ -9,11 +9,10 @@ import structlog
 from ..config.settings import settings
 from ..config.feeds import load_feeds
 from ..ingestion.fetcher import RSSFetcher
-from ..storage.database import ArticleStorage
+from ..storage.factory import get_article_storage, get_knowledge_graph
 from ..classification.classifier import KeywordClassifier
 from ..extraction.llm_extractor import LLMExtractor
 from ..extraction.validator import filter_extraction_results
-from ..knowledge_graph.graph import KnowledgeGraph
 from ..knowledge_graph.entity_resolver import EntityResolver
 from ..validation.source_validator import SourceValidator
 from ..enrichment.enrichment_service import EnrichmentService
@@ -63,8 +62,8 @@ class DailyPipeline:
 
     def __init__(
         self,
-        storage: ArticleStorage = None,
-        kg: KnowledgeGraph = None,
+        storage=None,
+        kg=None,
         use_form_d: bool = True,
         use_spacy: bool = True,
         use_gdelt: bool = True,  # Enabled for historical news
@@ -72,8 +71,9 @@ class DailyPipeline:
         use_layoffs: bool = True,  # Layoffs.fyi scraper
         use_yc: bool = True,  # YC Company directory
     ):
-        self.storage = storage or ArticleStorage()
-        self.kg = kg or KnowledgeGraph()
+        # Use factory pattern to get correct storage based on DATABASE_URL
+        self.storage = storage or get_article_storage()
+        self.kg = kg or get_knowledge_graph()
         self.classifier = KeywordClassifier()
 
         # Use hybrid extractor if spaCy available
