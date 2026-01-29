@@ -10,6 +10,7 @@ import SearchPage from './pages/SearchPage';
 import TimelinePage from './pages/TimelinePage';
 import EntityDetailPage from './pages/EntityDetailPage';
 import WatchlistPage from './pages/WatchlistPage';
+import NotFoundPage from './pages/NotFoundPage';
 
 // Create React Query client
 const queryClient = new QueryClient({
@@ -34,6 +35,7 @@ function App() {
             <Route path="/timeline" element={<TimelinePage />} />
             <Route path="/watchlist" element={<WatchlistPage />} />
             <Route path="/entity/:entityId" element={<EntityDetailPage />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

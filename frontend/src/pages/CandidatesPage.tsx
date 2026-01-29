@@ -6,7 +6,7 @@ import { ErrorState } from '../components/shared/ErrorState';
 import { EmptyState } from '../components/shared/EmptyState';
 import { cn } from '../utils/utils';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || '';
 
 export default function CandidatesPage() {
   const { data, isLoading, error, refetch } = useCandidates({ limit: 100 });
@@ -40,7 +40,7 @@ export default function CandidatesPage() {
           Founders & Executives
         </h1>
         <a
-          href={`${API_URL}/api/candidates/export`}
+          href={`${API_BASE}/api/candidates/export`}
           className="inline-flex items-center px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
         >
           <Download className="w-4 h-4 mr-2" />

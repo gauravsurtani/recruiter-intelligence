@@ -92,7 +92,7 @@ function RecentEventsTable({
   );
 }
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || '';
 
 export default function DashboardPage() {
   const { data: stats, isLoading, error, refetch } = useStats();
@@ -201,7 +201,7 @@ export default function DashboardPage() {
           )}
         </Link>
         <a
-          href={`${API_URL}/api/companies/export`}
+          href={`${API_BASE}/api/companies/export`}
           className="flex items-center gap-3 p-4 bg-white rounded-lg border border-gray-200 hover:border-green-500 hover:shadow-sm transition-all"
         >
           <Download className="h-8 w-8 text-green-500" />

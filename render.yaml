@@ -1,38 +1,22 @@
 # Render Blueprint - Recruiter Intelligence
-# Dashboard + API (FREE tier) - Worker runs via GitHub Actions
-#
-# Deploy: https://render.com/deploy
+# Single service: FastAPI serves API + React frontend
+# Pipeline runs via GitHub Actions (not on Render)
 
 services:
-  # API Backend (FREE - spins down after 15 min idle)
   - type: web
-    name: recruiter-intel-api
-    runtime: python
+    name: recruiter-intelligence
+    runtime: docker
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: python scripts/kg_viewer.py
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     envVars:
       - key: DATABASE_URL
-        sync: false  # Set manually in Render dashboard
+        sync: false  # Set in Render dashboard → your Supabase connection string
       - key: RI_GEMINI_API_KEY
-        sync: false
+        sync: false  # Set in Render dashboard
       - key: PYTHONUNBUFFERED
         value: "1"
+      - key: PORT
+        value: "10000"
     healthCheckPath: /api/health
-    autoDeploy: true
-
-  # React Frontend (FREE static site)
-  - type: web
-    name: recruiter-intel
-    runtime: static
-    plan: free
-    buildCommand: cd frontend && npm install && npm run build
-    staticPublishPath: frontend/dist
-    envVars:
-      - key: VITE_API_URL
-        value: https://recruiter-intel-api.onrender.com
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
     autoDeploy: true

@@ -161,18 +161,66 @@ export default function EntityDetailPage() {
           </div>
           <div className="p-6">
             <dl className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {Object.entries(enrichment).map(([key, value]) => (
-                <div key={key}>
-                  <dt className="text-sm font-medium text-gray-500 capitalize">
-                    {key.replace(/_/g, ' ')}
-                  </dt>
-                  <dd className="mt-1 text-sm text-gray-900">
-                    {typeof value === 'object'
-                      ? JSON.stringify(value)
-                      : String(value)}
-                  </dd>
-                </div>
-              ))}
+              {Object.entries(enrichment).map(([key, value]) => {
+                if (value === null || value === undefined || value === '') return null;
+                const label = key.replace(/_/g, ' ');
+
+                // Render arrays as comma-separated tags
+                if (Array.isArray(value)) {
+                  return (
+                    <div key={key}>
+                      <dt className="text-sm font-medium text-gray-500 capitalize">{label}</dt>
+                      <dd className="mt-1 flex flex-wrap gap-1">
+                        {value.map((item, i) => (
+                          <span key={i} className="inline-flex px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700">
+                            {String(item)}
+                          </span>
+                        ))}
+                      </dd>
+                    </div>
+                  );
+                }
+
+                // Render nested objects as key-value pairs
+                if (typeof value === 'object') {
+                  return (
+                    <div key={key} className="md:col-span-2">
+                      <dt className="text-sm font-medium text-gray-500 capitalize mb-1">{label}</dt>
+                      <dd className="mt-1 bg-gray-50 rounded-md p-3 space-y-1">
+                        {Object.entries(value as Record<string, unknown>).map(([k, v]) => (
+                          <div key={k} className="flex gap-2 text-sm">
+                            <span className="text-gray-500 capitalize whitespace-nowrap">{k.replace(/_/g, ' ')}:</span>
+                            <span className="text-gray-900">{String(v)}</span>
+                          </div>
+                        ))}
+                      </dd>
+                    </div>
+                  );
+                }
+
+                // Render URLs as links
+                const strValue = String(value);
+                if (strValue.startsWith('http://') || strValue.startsWith('https://')) {
+                  return (
+                    <div key={key}>
+                      <dt className="text-sm font-medium text-gray-500 capitalize">{label}</dt>
+                      <dd className="mt-1">
+                        <a href={strValue} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-600 hover:text-blue-800 underline">
+                          {strValue.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
+                        </a>
+                      </dd>
+                    </div>
+                  );
+                }
+
+                // Render plain values
+                return (
+                  <div key={key}>
+                    <dt className="text-sm font-medium text-gray-500 capitalize">{label}</dt>
+                    <dd className="mt-1 text-sm text-gray-900">{strValue}</dd>
+                  </div>
+                );
+              })}
             </dl>
           </div>
         </div>

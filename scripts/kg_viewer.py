@@ -15,7 +15,8 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 from fastapi import FastAPI, Request, Query, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 import uvicorn
 
 from src.storage.factory import get_article_storage, get_knowledge_graph
@@ -3313,6 +3314,40 @@ async def api_watchlist_activity(days: int = Query(7, le=30)):
 
 # Register API router
 app.include_router(api_router)
+
+# ===== SERVE REACT FRONTEND (SPA) =====
+# When frontend/dist exists, serve the React app for all non-API browser requests.
+# This uses middleware so the SPA takes priority over old HTML routes.
+_frontend_dist = project_root / "frontend" / "dist"
+
+if _frontend_dist.exists():
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response
+
+    class SPAMiddleware(BaseHTTPMiddleware):
+        """Serve React SPA for browser requests, pass API requests through."""
+        async def dispatch(self, request: Request, call_next):
+            path = request.url.path
+
+            # Let API endpoints pass through to FastAPI
+            if path.startswith("/api/") or path.startswith("/docs") or path.startswith("/openapi"):
+                return await call_next(request)
+
+            # Serve static assets from frontend/dist/assets
+            if path.startswith("/assets/"):
+                file_path = _frontend_dist / path.lstrip("/")
+                if file_path.is_file():
+                    return FileResponse(file_path)
+
+            # Serve other static files (favicon, etc.)
+            file_path = _frontend_dist / path.lstrip("/")
+            if path != "/" and file_path.is_file():
+                return FileResponse(file_path)
+
+            # Everything else gets index.html (React Router handles it)
+            return FileResponse(_frontend_dist / "index.html")
+
+    app.add_middleware(SPAMiddleware)
 
 
 if __name__ == "__main__":
